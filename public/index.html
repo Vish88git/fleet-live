@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FleetLive — Real-time Dashboard</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      :root {
+        --bg: #0b0d12;
+        --surface: #13161f;
+        --surface2: #1a1e2a;
+        --border: #222535;
+        --border2: #2e3347;
+        --text: #e6e9f4;
+        --muted: #6b7090;
+        --accent: #4f9eff;
+        --accent2: #00d4a0;
+        --accent3: #ff6b6b;
+        --accent4: #ffb347;
+        --mono: "Courier New", monospace;
+        --sans: "Segoe UI", sans-serif;
+      }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        min-height: 100vh;
+      }
+
+      header {
+        padding: 1rem 2rem;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .logo {
+        font-size: 1rem;
+        font-weight: 800;
+      }
+      .logo span {
+        color: var(--accent2);
+      }
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .ws-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--mono);
+        font-size: 0.75rem;
+        background: var(--surface);
+        border: 1px solid var(--border2);
+        border-radius: 999px;
+        padding: 5px 12px;
+      }
+      .ws-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      .ws-dot.connected {
+        background: var(--accent2);
+        animation: blink 2s infinite;
+      }
+      @keyframes blink {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.3;
+        }
+      }
+      .client-count {
+        font-family: var(--mono);
+        font-size: 0.75rem;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 5px 12px;
+      }
+      .last-update {
+        font-family: var(--mono);
+        font-size: 0.72rem;
+        color: var(--muted);
+      }
+
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 1.5rem 2rem;
+      }
+
+      /* Stats row */
+      .stats-row {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+        margin-bottom: 1.5rem;
+      }
+      @media (max-width: 700px) {
+        .stats-row {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+      .stat-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 1rem;
+        text-align: center;
+      }
+      .stat-val {
+        font-size: 1.6rem;
+        font-weight: 800;
+        font-family: var(--mono);
+        color: var(--accent);
+      }
+      .stat-lbl {
+        font-size: 0.72rem;
+        color: var(--muted);
+        margin-top: 4px;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+      }
+
+      /* Section label */
+      .section-label {
+        font-size: 0.7rem;
+        font-family: var(--mono);
+        color: var(--muted);
+        letter-spacing: 1.5px;
+        text-transform: uppercase;
+        margin-bottom: 0.8rem;
+      }
+
+      /* Vehicle grid */
+      .vehicle-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 12px;
+        margin-bottom: 1.5rem;
+      }
+      @media (max-width: 700px) {
+        .vehicle-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .vehicle-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.2rem;
+        transition: border-color 0.3s;
+      }
+      .vehicle-card.alert-active {
+        border-color: var(--accent3);
+      }
+      .vehicle-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .vehicle-id {
+        font-family: var(--mono);
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: var(--accent);
+      }
+      .vehicle-name {
+        font-size: 0.82rem;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .status-badge {
+        font-size: 0.68rem;
+        font-family: var(--mono);
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+      }
+      .s-active {
+        background: rgba(0, 212, 160, 0.12);
+        color: var(--accent2);
+        border: 1px solid rgba(0, 212, 160, 0.3);
+      }
+      .s-charging {
+        background: rgba(79, 158, 255, 0.12);
+        color: var(--accent);
+        border: 1px solid rgba(79, 158, 255, 0.3);
+      }
+      .s-idle {
+        background: rgba(107, 112, 144, 0.15);
+        color: var(--muted);
+        border: 1px solid rgba(107, 112, 144, 0.2);
+      }
+      .s-maintenance {
+        background: rgba(255, 179, 71, 0.12);
+        color: var(--accent4);
+        border: 1px solid rgba(255, 179, 71, 0.3);
+      }
+
+      /* Energy bar */
+      .energy-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0;
+      }
+      .energy-label {
+        font-family: var(--mono);
+        font-size: 0.7rem;
+        color: var(--muted);
+        min-width: 28px;
+      }
+      .energy-bar-wrap {
+        flex: 1;
+        background: var(--surface2);
+        border-radius: 999px;
+        height: 6px;
+        overflow: hidden;
+      }
+      .energy-bar {
+        height: 100%;
+        border-radius: 999px;
+        transition: width 0.5s ease;
+      }
+      .bar-fuel {
+        background: linear-gradient(90deg, var(--accent4), var(--accent2));
+      }
+      .bar-soc {
+        background: linear-gradient(90deg, var(--accent), var(--accent2));
+      }
+      .bar-low {
+        background: var(--accent3);
+      }
+      .energy-val {
+        font-family: var(--mono);
+        font-size: 0.75rem;
+        color: var(--text);
+        min-width: 36px;
+        text-align: right;
+      }
+
+      /* Vehicle meta */
+      .vehicle-meta {
+        display: flex;
+        gap: 12px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+      .meta-item {
+        font-size: 0.75rem;
+        font-family: var(--mono);
+        color: var(--muted);
+      }
+      .meta-item span {
+        color: var(--text);
+      }
+
+      /* Status controls */
+      .status-controls {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .ctrl-btn {
+        font-size: 0.68rem;
+        font-family: var(--mono);
+        padding: 4px 10px;
+        border-radius: 5px;
+        cursor: pointer;
+        border: 1px solid var(--border2);
+        background: var(--surface2);
+        color: var(--muted);
+        transition: all 0.15s;
+      }
+      .ctrl-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      /* Alerts panel */
+      .alerts-panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.2rem;
+        margin-bottom: 1.5rem;
+        max-height: 280px;
+        overflow-y: auto;
+      }
+      .alert-item {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--border);
+        animation: slideIn 0.3s ease;
+      }
+      @keyframes slideIn {
+        from {
+          opacity: 0;
+          transform: translateX(-10px);
+        }
+        to {
+          opacity: 1;
+          transform: translateX(0);
+        }
+      }
+      .alert-item:last-child {
+        border-bottom: none;
+      }
+      .alert-left {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      }
+      .alert-sev {
+        font-size: 0.65rem;
+        font-family: var(--mono);
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 4px;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .sev-critical {
+        background: rgba(255, 107, 107, 0.15);
+        color: var(--accent3);
+      }
+      .sev-warning {
+        background: rgba(255, 179, 71, 0.15);
+        color: var(--accent4);
+      }
+      .sev-info {
+        background: rgba(79, 158, 255, 0.15);
+        color: var(--accent);
+      }
+      .alert-msg {
+        font-size: 0.8rem;
+        color: var(--text);
+        line-height: 1.4;
+      }
+      .alert-time {
+        font-family: var(--mono);
+        font-size: 0.68rem;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+      .resolve-btn {
+        font-size: 0.68rem;
+        font-family: var(--mono);
+        padding: 3px 9px;
+        border-radius: 5px;
+        cursor: pointer;
+        border: 1px solid rgba(0, 212, 160, 0.3);
+        background: rgba(0, 212, 160, 0.08);
+        color: var(--accent2);
+        flex-shrink: 0;
+        transition: all 0.15s;
+      }
+      .resolve-btn:hover {
+        background: rgba(0, 212, 160, 0.2);
+      }
+      .no-alerts {
+        color: var(--muted);
+        font-size: 0.82rem;
+        font-family: var(--mono);
+      }
+
+      /* Event log */
+      .event-log {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.2rem;
+        max-height: 200px;
+        overflow-y: auto;
+      }
+      .log-entry {
+        font-family: var(--mono);
+        font-size: 0.75rem;
+        color: var(--muted);
+        padding: 3px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .log-entry:last-child {
+        border-bottom: none;
+      }
+      .log-entry .log-time {
+        color: var(--accent);
+        margin-right: 8px;
+      }
+      .log-entry .log-msg {
+        color: var(--text);
+      }
+      .log-entry.log-alert {
+        color: var(--accent3);
+      }
+      .log-entry.log-info {
+        color: var(--accent2);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="logo">Fleet<span>Live</span></div>
+        <div
+          style="
+            font-size: 0.72rem;
+            color: var(--muted);
+            font-family: var(--mono);
+            margin-top: 2px;
+          "
+        >
+          Real-time WebSocket Fleet Dashboard · Portfolio Project 11
+        </div>
+      </div>
+      <div class="header-right">
+        <div class="ws-status">
+          <div class="ws-dot" id="wsDot"></div>
+          <span id="wsLabel">Connecting...</span>
+        </div>
+        <div class="client-count" id="clientCount">0 viewers</div>
+        <div class="last-update" id="lastUpdate">--</div>
+      </div>
+    </header>
+
+    <main>
+      <!-- Stats -->
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="stat-val" id="statTotal">0</div>
+          <div class="stat-lbl">Total Vehicles</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val" id="statActive" style="color: var(--accent2)">
+            0
+          </div>
+          <div class="stat-lbl">Active</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val" id="statCharging" style="color: var(--accent)">
+            0
+          </div>
+          <div class="stat-lbl">Charging</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val" id="statAlerts" style="color: var(--accent3)">
+            0
+          </div>
+          <div class="stat-lbl">Active Alerts</div>
+        </div>
+      </div>
+
+      <!-- Vehicle cards -->
+      <div class="section-label">Live Fleet Status</div>
+      <div class="vehicle-grid" id="vehicleGrid"></div>
+
+      <!-- Alerts -->
+      <div class="section-label">Active Alerts</div>
+      <div class="alerts-panel" id="alertsPanel">
+        <div class="no-alerts">No active alerts</div>
+      </div>
+
+      <!-- Event log -->
+      <div class="section-label">Event Log</div>
+      <div class="event-log" id="eventLog"></div>
+    </main>
+
+    <script>
+      const socket = io();
+      const alerts = {};
+
+      // ── Connection status ──
+      socket.on("connect", () => {
+        document.getElementById("wsDot").classList.add("connected");
+        document.getElementById("wsLabel").textContent =
+          "Connected · " + socket.id.substring(0, 8);
+        addLog("WebSocket connected to FleetLive server", "info");
+      });
+
+      socket.on("disconnect", () => {
+        document.getElementById("wsDot").classList.remove("connected");
+        document.getElementById("wsLabel").textContent = "Disconnected";
+        addLog("WebSocket disconnected", "alert");
+      });
+
+      // ── Client count ──
+      socket.on("client_count", (count) => {
+        document.getElementById("clientCount").textContent =
+          count + " viewer" + (count !== 1 ? "s" : "");
+      });
+
+      // ── Fleet update ──
+      socket.on("fleet_update", ({ vehicles, timestamp }) => {
+        renderVehicles(vehicles);
+        updateStats(vehicles);
+        document.getElementById("lastUpdate").textContent =
+          "Updated " + new Date(timestamp).toLocaleTimeString();
+      });
+
+      // ── New alert ──
+      socket.on("new_alert", (alert) => {
+        alerts[alert.id] = alert;
+        renderAlerts();
+        updateAlertCount();
+        addLog(alert.message, "alert");
+      });
+
+      // ── Existing alerts on connect ──
+      socket.on("existing_alerts", (existingAlerts) => {
+        existingAlerts.forEach((a) => {
+          alerts[a.id] = a;
+        });
+        renderAlerts();
+        updateAlertCount();
+      });
+
+      // ── Alert resolved ──
+      socket.on("alert_resolved", (alertId) => {
+        if (alerts[alertId]) {
+          alerts[alertId].resolved = true;
+          renderAlerts();
+          updateAlertCount();
+          addLog("Alert resolved: " + alertId, "info");
+        }
+      });
+
+      // ── Render vehicles ──
+      function renderVehicles(vehicles) {
+        const grid = document.getElementById("vehicleGrid");
+        grid.innerHTML = vehicles
+          .map((v) => {
+            const energy = v.type === "EV" ? v.socPct : v.fuelPct;
+            const energyLabel = v.type === "EV" ? "SOC" : "FUEL";
+            const barClass =
+              energy < 20
+                ? "bar-low"
+                : v.type === "EV"
+                  ? "bar-soc"
+                  : "bar-fuel";
+            const hasAlert = Object.values(alerts).some(
+              (a) => a.vehicleId === v.id && !a.resolved,
+            );
+
+            return `
+        <div class="vehicle-card ${hasAlert ? "alert-active" : ""}">
+          <div class="vehicle-top">
+            <div>
+              <div class="vehicle-id">${v.id}</div>
+              <div class="vehicle-name">${v.make} ${v.model} · ${v.type}</div>
+            </div>
+            <span class="status-badge s-${v.status}">${v.status}</span>
+          </div>
+
+          <div class="energy-row">
+            <span class="energy-label">${energyLabel}</span>
+            <div class="energy-bar-wrap">
+              <div class="energy-bar ${barClass}" style="width:${energy}%"></div>
+            </div>
+            <span class="energy-val">${energy}%</span>
+          </div>
+
+          <div class="vehicle-meta">
+            <div class="meta-item">Speed <span>${v.speed} km/h</span></div>
+            <div class="meta-item">Driver <span>${v.driver}</span></div>
+            <div class="meta-item">Lat <span>${v.lat.toFixed(4)}</span></div>
+            <div class="meta-item">Lng <span>${v.lng.toFixed(4)}</span></div>
+          </div>
+
+          <div class="status-controls">
+            <button class="ctrl-btn" onclick="setStatus('${v.id}','active')">▶ Active</button>
+            <button class="ctrl-btn" onclick="setStatus('${v.id}','charging')">⚡ Charging</button>
+            <button class="ctrl-btn" onclick="setStatus('${v.id}','idle')">⏸ Idle</button>
+          </div>
+        </div>
+      `;
+          })
+          .join("");
+      }
+
+      // ── Update stats ──
+      function updateStats(vehicles) {
+        document.getElementById("statTotal").textContent = vehicles.length;
+        document.getElementById("statActive").textContent = vehicles.filter(
+          (v) => v.status === "active",
+        ).length;
+        document.getElementById("statCharging").textContent = vehicles.filter(
+          (v) => v.status === "charging",
+        ).length;
+      }
+
+      function updateAlertCount() {
+        const active = Object.values(alerts).filter((a) => !a.resolved).length;
+        document.getElementById("statAlerts").textContent = active;
+      }
+
+      // ── Render alerts ──
+      function renderAlerts() {
+        const panel = document.getElementById("alertsPanel");
+        const active = Object.values(alerts).filter((a) => !a.resolved);
+        if (active.length === 0) {
+          panel.innerHTML = '<div class="no-alerts">No active alerts</div>';
+          return;
+        }
+        panel.innerHTML = active
+          .map(
+            (a) => `
+      <div class="alert-item">
+        <div class="alert-left">
+          <span class="alert-sev sev-${a.severity}">${a.severity}</span>
+          <div>
+            <div class="alert-msg">${a.message}</div>
+            <div class="alert-time">${new Date(a.createdAt).toLocaleTimeString()}</div>
+          </div>
+        </div>
+        <button class="resolve-btn" onclick="resolveAlert(${a.id})">Resolve</button>
+      </div>
+    `,
+          )
+          .join("");
+      }
+
+      // ── Set vehicle status ──
+      function setStatus(vehicleId, status) {
+        socket.emit("set_status", { vehicleId, status });
+        addLog(`${vehicleId} status changed to ${status}`, "info");
+      }
+
+      // ── Resolve alert ──
+      function resolveAlert(alertId) {
+        socket.emit("resolve_alert", alertId);
+      }
+
+      // ── Event log ──
+      function addLog(message, type = "") {
+        const log = document.getElementById("eventLog");
+        const time = new Date().toLocaleTimeString();
+        const entry = document.createElement("div");
+        entry.className = `log-entry ${type ? "log-" + type : ""}`;
+        entry.innerHTML = `<span class="log-time">${time}</span><span class="log-msg">${message}</span>`;
+        log.prepend(entry);
+        // Keep last 50 entries
+        while (log.children.length > 50) log.removeChild(log.lastChild);
+      }
+    </script>
+  </body>
+</html>
